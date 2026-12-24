@@ -1,0 +1,53 @@
+---
+description: LendLoop project rules — Windows/PowerShell, safe incremental commits, and security defaults
+alwaysApply: true
+---
+
+# LendLoop project rules
+
+## Environment: Windows + PowerShell (strict)
+
+- Use PowerShell syntax only. No bash `\` line continuations, no `export`, no `which`.
+- Do not assume `&&` works (Windows PowerShell 5.1 has no `&&`). Run separate commands or check `$LASTEXITCODE` / `$?`.
+- Always invoke `curl.exe`, never `curl` (PowerShell aliases `curl` to `Invoke-WebRequest`).
+- Use single-line commands where practical.
+- Node is managed by nvm-windows (`node 22.12.0`, npm 10.9.0). Do not reinstall Node via winget.
+- Run project commands from `F:\wamp64\www\lendloop`.
+
+## Git: incremental, atomic, secret-safe commits
+
+- Use Conventional Commits: `chore:`, `feat:`, `fix:`, `docs:`, `security:`, `refactor:` (scopes allowed, e.g. `chore(deps):`).
+- One logical change per commit. Keep commits small and reviewable.
+- NEVER run `git add .` or `git add -A`. Always stage explicit file paths.
+- Before EVERY commit:
+  1. Run `git status`.
+  2. Inspect `git diff --cached --stat` and `git diff --cached --name-only`.
+  3. Verify no `.env*` secrets, API keys, tokens, webhook secrets, or credentials are staged. Only `.env.example` and `.env.n8n.example` may be tracked.
+  4. Scan the staged diff for secret patterns (keys, tokens, passwords, private keys). This includes exported n8n workflow JSON files — never commit workflows containing secrets, real webhook URLs with tokens, or credential values.
+- Only commit after the relevant check passes (`npm run build`, typecheck, `docker compose config`, etc., as appropriate for the change).
+- NEVER run `git push`, force-push, rewrite pushed history, run interactive logins, or create a remote repository without explicit user approval.
+- Repo-local Git identity is `Edward <3929667+Teddy-time@users.noreply.github.com>`. Do not change global Git config.
+
+## Docker isolation
+
+- The LendLoop Compose project is isolated: project name `lendloop`, container `lendloop-n8n`, host port `5679`, volume `lendloop_n8n_data`.
+- NEVER stop, restart, modify, delete, or share networks/volumes with existing non-LendLoop containers — especially `n8n-ai` on host port `5678`, `searxng`, or any `fansapi_*` container.
+- Use the cached `docker.n8n.io/n8nio/n8n:latest` image (n8n 2.27.3). Do not pull or overwrite images without explicit approval.
+
+## Security defaults (LendLoop)
+
+- Enforce role-based access control in Convex functions (server-side), never only in the UI. Users act only on their own listings/requests; admins may remove any listing, view all loans, and mark Trusted Lenders.
+- Sign webhook payloads with HMAC and verify signatures on the receiving side using constant-time comparison (`crypto.timingSafeEqual`).
+- Use distinct secrets per direction: one secret for Convex -> n8n, a different one for n8n -> Convex write-backs.
+- Make write-backs idempotent so retries never create duplicate records or reminders.
+- Send minimal webhook payloads: only the fields the receiver needs. No owner emails or other personal data unless strictly required.
+- Keep secrets in environment variables (`.env.local`, `.env.n8n` — both gitignored) and n8n credentials. Never hardcode secrets in code, workflow JSON, or committed files.
+- Never print secret values in chat. When generating a secret, write it directly to its file.
+- NEVER disable TLS/SSL verification (no `strict-ssl false`, no `NODE_TLS_REJECT_UNAUTHORIZED=0`). On a certificate error, stop and report the exact error.
+- Handle automation failures visibly: retries plus an error workflow, never silent failures.
+
+## Scope discipline
+
+- Work phase by phase. Do not build later-phase features early (e.g., no app pages/Convex schema before the phase that asks for them).
+- Do not reinstall already-verified tools (Node, Docker Desktop, ngrok, git, gh, jq).
+- Do not create GitHub remotes or push without explicit approval.
