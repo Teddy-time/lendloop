@@ -1,5 +1,5 @@
 ---
-description: LendLoop project rules — Windows/PowerShell, safe incremental commits, and security defaults
+description: LendLoop project rules — Windows/PowerShell, safe incremental commits, auth/RBAC, and webhook security
 alwaysApply: true
 ---
 
@@ -34,17 +34,43 @@ alwaysApply: true
 - NEVER stop, restart, modify, delete, or share networks/volumes with existing non-LendLoop containers — especially `n8n-ai` on host port `5678`, `searxng`, or any `fansapi_*` container.
 - Use the cached `docker.n8n.io/n8nio/n8n:latest` image (n8n 2.27.3). Do not pull or overwrite images without explicit approval.
 
-## Security defaults (LendLoop)
+## Auth, RBAC, and Trust Boundaries
 
-- Enforce role-based access control in Convex functions (server-side), never only in the UI. Users act only on their own listings/requests; admins may remove any listing, view all loans, and mark Trusted Lenders.
-- Sign webhook payloads with HMAC and verify signatures on the receiving side using constant-time comparison (`crypto.timingSafeEqual`).
-- Use distinct secrets per direction: one secret for Convex -> n8n, a different one for n8n -> Convex write-backs.
-- Make write-backs idempotent so retries never create duplicate records or reminders.
-- Send minimal webhook payloads: only the fields the receiver needs. No owner emails or other personal data unless strictly required.
-- Keep secrets in environment variables (`.env.local`, `.env.n8n` — both gitignored) and n8n credentials. Never hardcode secrets in code, workflow JSON, or committed files.
-- Never print secret values in chat. When generating a secret, write it directly to its file.
+### Human authentication (Clerk -> Convex)
+
+- Configure Clerk issuer validation in `convex/auth.config.ts`. Every protected Convex function calls `ctx.auth.getUserIdentity()` and rejects when it is `null`.
+- UI visibility and Next.js route gating are UX only, never security: anyone can call public Convex functions directly.
+- The public catalog query returns only `name` and `category` of available tools (plus the document ID only if the UI needs it as a key). No owner details, emails, or user IDs.
+- Before writing auth UI or middleware/proxy files, check the installed `next` and `@clerk/nextjs` versions and read their bundled docs (Next.js 16 may use `proxy.ts` instead of `middleware.ts`).
+
+### Authorization and RBAC (inside Convex)
+
+- Enforce role (`user` / `admin`) and record ownership inside every protected query and mutation. Never trust client-supplied `userId`, `ownerId`, or `role` arguments.
+- Resolve roles server-side from the verified identity (a Convex `users` table keyed by the Clerk `subject`, or a verified Clerk JWT claim). Admin is granted out of band, never through a public mutation.
+- `user`: create, edit, and delete only their own listings; act only on requests for their own tools or their own borrowing.
+- `admin`: remove any listing, view all loans, mark a lender as "Trusted Lender".
+- Use `internalQuery` / `internalMutation` / `internalAction` for webhooks, scheduled jobs, and background work so browsers cannot call them. Scheduled functions run without `ctx.auth`, so they act explicitly at system level.
+- Validate all Convex function args with `v.*` validators, and validate inbound HTTP/webhook JSON at runtime (e.g., Zod) before touching the database.
+
+### Machine-to-machine authentication (Convex <-> n8n)
+
+- Never forward Clerk user JWTs to n8n. Use HMAC-SHA256 with two distinct secrets: `N8N_WEBHOOK_SECRET` (Convex -> n8n) and `CONVEX_CALLBACK_SECRET` (n8n -> Convex).
+- Convex functions do NOT read `.env.local` (that file only feeds Next.js). Set Convex-side secrets and URLs on the deployment (`npx convex env set` or the dashboard) without echoing values to the terminal or chat. The Convex HTTP site URL var is `NEXT_PUBLIC_CONVEX_SITE_URL`.
+- Sign and verify the exact raw request body, never re-serialized JSON. Sign `timestamp + "." + rawBody`, send the timestamp in an `X-LendLoop-Timestamp` header, and reject requests outside a 5-minute window.
+- Convex `httpAction` endpoints run in the default (non-Node) runtime: verify inbound HMAC with Web Crypto (`crypto.subtle.importKey` + `crypto.subtle.verify`, which is constant-time) before calling any internal function. Use Node `crypto` (`createHmac`, `timingSafeEqual`) only in `"use node";` action files, which must not define queries or mutations.
+- Convex HTTP endpoints are least-privilege: only fetch minimal overdue-loan fields and record idempotent reminder write-backs. No broad admin mutations over HTTP.
+- n8n Webhook nodes: enable Raw Body, require `Content-Type: application/json`, verify HMAC in constant time (Crypto node or Code node) before any downstream node, and respond via a "Respond to Webhook" node with `401`/`403` on failure. Never leave a webhook unauthenticated without immediate verification.
+
+### Data minimization, idempotency, and failures
+
+- Send only the fields each webhook or reminder actually needs. No owner emails or other personal data unless strictly required.
+- Dispatch outbound notifications from mutations via `ctx.scheduler.runAfter(0, ...)` so rolled-back writes never notify.
+- Every n8n -> Convex write-back carries an idempotency key (e.g., `loanId` + reminder date, or a delivery ID) so retries never duplicate records or reminders.
+- Configure node retries plus a separate, published n8n Error Trigger workflow. Error Trigger fires on automatic executions only, not manual editor runs.
+- Keep secrets only in env vars (`.env.local`, `.env.n8n`, Convex deployment env) and n8n Credentials. Never hardcode secrets, auth headers, or live tunnel URLs in code or exported workflow JSON.
+- Before staging anything in `n8n/workflows/`, inspect the JSON (`jq` / targeted search) for secrets, tokens, personal emails, and ngrok URLs.
+- Never print secret values in chat. When generating a secret, write it directly to its destination.
 - NEVER disable TLS/SSL verification (no `strict-ssl false`, no `NODE_TLS_REJECT_UNAUTHORIZED=0`). On a certificate error, stop and report the exact error.
-- Handle automation failures visibly: retries plus an error workflow, never silent failures.
 
 ## Scope discipline
 
