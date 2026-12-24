@@ -1,0 +1,28 @@
+name: lendloop
+
+services:
+  n8n:
+    # n8n 2.27.3 - already cached locally, no pull required
+    image: docker.n8n.io/n8nio/n8n:latest
+    pull_policy: never
+    container_name: lendloop-n8n
+    restart: unless-stopped
+    ports:
+      - "5679:5678"
+    env_file: .env.n8n
+    environment:
+      TZ: ${TZ:-UTC}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - lendloop_n8n_data:/home/node/.n8n
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  lendloop_n8n_data:
+    name: lendloop_n8n_data
