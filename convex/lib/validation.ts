@@ -30,7 +30,7 @@ export function cleanOptionalText(
   return cleanText(value, field, maxLength);
 }
 
-function parseDate(value: string, field: string): number {
+export function assertValidDate(value: string, field: string): number {
   if (!DATE_RE.test(value)) {
     throw new ConvexError(`${field} must be a YYYY-MM-DD date`);
   }
@@ -51,8 +51,8 @@ export function validateLoanDates(
   endDate: string,
   now: number,
 ): void {
-  const start = parseDate(startDate, "Start date");
-  const end = parseDate(endDate, "End date");
+  const start = assertValidDate(startDate, "Start date");
+  const end = assertValidDate(endDate, "End date");
   // One day of slack so users ahead of UTC can still pick "today".
   const earliest = Date.parse(`${todayUtc(now)}T00:00:00Z`) - DAY_MS;
   if (start < earliest) {
