@@ -1,0 +1,39 @@
+{
+  "name": "LendLoop - Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json || {};\nconst workflowName = data.workflow?.name || 'Unknown workflow';\nconst executionId = data.execution?.id || 'unknown';\nconst failingNode = data.execution?.lastNodeExecuted || 'unknown';\nconst errorMessage = data.execution?.error?.message || 'Unknown error';\n\nconst summary = {\n  workflowName,\n  executionId,\n  failingNode,\n  errorMessage,\n  recordedAt: new Date().toISOString(),\n};\n\nconsole.error(`[LendLoop Error Handler] ${workflowName} (exec ${executionId}) failed at ${failingNode}: ${errorMessage}`);\nreturn [{ json: summary }];"
+      },
+      "id": "code-format-error",
+      "name": "Format Error Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

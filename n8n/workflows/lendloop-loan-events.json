@@ -1,0 +1,155 @@
+{
+  "name": "LendLoop - Loan Event Notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "webhook-loan-events",
+      "name": "Webhook - Loan Events",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst item = $input.first();\nconst headers = {};\nfor (const [k, v] of Object.entries(item.json.headers || {})) {\n  headers[k.toLowerCase()] = String(v);\n}\n\nconst contentType = headers['content-type'] || '';\nif (!contentType.toLowerCase().includes('application/json')) {\n  return [{ json: { valid: false, statusCode: 415, error: 'Unsupported Media Type' } }];\n}\n\nconst secret = ($env.N8N_WEBHOOK_SECRET || '').trim();\nif (!secret) {\n  return [{ json: { valid: false, statusCode: 500, error: 'Webhook secret not configured' } }];\n}\n\nconst timestamp = headers['x-lendloop-timestamp'] || '';\nconst signature = headers['x-lendloop-signature'] || '';\nif (!/^\\d+$/.test(timestamp) || !/^[0-9a-f]{64}$/i.test(signature)) {\n  return [{ json: { valid: false, statusCode: 401, error: 'Unauthorized' } }];\n}\n\nconst nowSeconds = Math.floor(Date.now() / 1000);\nconst ts = Number.parseInt(timestamp, 10);\nif (Math.abs(nowSeconds - ts) > 300) {\n  return [{ json: { valid: false, statusCode: 401, error: 'Unauthorized' } }];\n}\n\nlet rawBody = '';\nif (item.binary && item.binary.data && item.binary.data.data) {\n  rawBody = Buffer.from(item.binary.data.data, 'base64').toString('utf8');\n} else if (typeof item.json.rawBody === 'string') {\n  rawBody = item.json.rawBody;\n} else {\n  return [{ json: { valid: false, statusCode: 400, error: 'Raw body unavailable' } }];\n}\n\nconst expectedHex = crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.${rawBody}`)\n  .digest('hex');\n\nconst expectedBuf = Buffer.from(expectedHex, 'hex');\nconst receivedBuf = Buffer.from(signature, 'hex');\nif (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {\n  return [{ json: { valid: false, statusCode: 401, error: 'Unauthorized' } }];\n}\n\nlet payload;\ntry {\n  payload = JSON.parse(rawBody);\n} catch {\n  return [{ json: { valid: false, statusCode: 400, error: 'Invalid JSON' } }];\n}\n\nreturn [{ json: { valid: true, statusCode: 200, eventId: headers['x-lendloop-event-id'] || payload.eventId || '', payload } }];"
+      },
+      "id": "code-verify-hmac",
+      "name": "Verify HMAC & Content-Type",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if-valid",
+      "name": "IF Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error || 'Unauthorized' }) }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || 401 }}"
+        }
+      },
+      "id": "respond-unauthorized",
+      "name": "Respond Unauthorized",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 440]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, received: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond-accepted",
+      "name": "Respond Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [980, 180]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { eventId, payload } = $input.first().json;\nconst message = `[LendLoop Notification] To ${payload.recipientDisplayName} (${payload.notify}): ${payload.eventType} for \"${payload.toolName}\" (${payload.startDate} to ${payload.endDate}, status: ${payload.status})`;\nconsole.log(message);\nreturn [{\n  json: {\n    channel: 'mock',\n    eventId,\n    eventType: payload.eventType,\n    loanId: payload.loanId,\n    recipient: payload.recipientDisplayName,\n    message,\n    loggedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "code-mock-notify",
+      "name": "Log Mock Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1220, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Webhook - Loan Events": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC & Content-Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC & Content-Type": {
+      "main": [
+        [
+          {
+            "node": "IF Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Unauthorized",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond Accepted": {
+      "main": [
+        [
+          {
+            "node": "Log Mock Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
