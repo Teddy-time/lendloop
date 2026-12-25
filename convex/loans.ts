@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin, requireCurrentUser } from "./lib/auth";
@@ -93,7 +94,20 @@ export const requestBorrow = mutation({
       note,
       requestedAt: now,
     });
-    // Phase 3 hook: ctx.scheduler.runAfter(0, internal.notifications..., { loanId, event: "requested" })
+    const owner = await ctx.db.get("users", tool.ownerId);
+    await ctx.scheduler.runAfter(0, internal.notifications.sendLoanEvent, {
+      eventId: `${loanId}:loan.requested:${now}`,
+      eventType: "loan.requested",
+      loanId,
+      toolName: tool.name,
+      startDate: args.startDate,
+      endDate: args.endDate,
+      status: "pending",
+      actorRole: "borrower",
+      notify: "owner",
+      recipientDisplayName: owner?.displayName ?? "Neighbor",
+      occurredAt: now,
+    });
     return loanId;
   },
 });
@@ -200,7 +214,22 @@ export const respondToRequest = mutation({
       status: args.decision,
       decidedAt: now,
     });
-    // Phase 3 hook: ctx.scheduler.runAfter(0, internal.notifications..., { loanId, event: args.decision })
+    const borrower = await ctx.db.get("users", loan.borrowerId);
+    const eventType =
+      args.decision === "approved" ? "loan.approved" : "loan.declined";
+    await ctx.scheduler.runAfter(0, internal.notifications.sendLoanEvent, {
+      eventId: `${loan._id}:${eventType}:${now}`,
+      eventType,
+      loanId: loan._id,
+      toolName: loan.toolNameSnapshot,
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: args.decision,
+      actorRole: "owner",
+      notify: "borrower",
+      recipientDisplayName: borrower?.displayName ?? "Neighbor",
+      occurredAt: now,
+    });
   },
 });
 
@@ -218,11 +247,25 @@ export const cancelRequest = mutation({
     if (loan.status !== "pending") {
       throw new ConvexError(`Request is already ${loan.status}`);
     }
+    const now = Date.now();
     await ctx.db.patch("loans", loan._id, {
       status: "cancelled",
-      decidedAt: Date.now(),
+      decidedAt: now,
     });
-    // Phase 3 hook: ctx.scheduler.runAfter(0, internal.notifications..., { loanId, event: "cancelled" })
+    const owner = await ctx.db.get("users", loan.ownerId);
+    await ctx.scheduler.runAfter(0, internal.notifications.sendLoanEvent, {
+      eventId: `${loan._id}:loan.cancelled:${now}`,
+      eventType: "loan.cancelled",
+      loanId: loan._id,
+      toolName: loan.toolNameSnapshot,
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: "cancelled",
+      actorRole: "borrower",
+      notify: "owner",
+      recipientDisplayName: owner?.displayName ?? "Neighbor",
+      occurredAt: now,
+    });
   },
 });
 
@@ -252,6 +295,19 @@ export const markReturned = mutation({
         updatedAt: now,
       });
     }
-    // Phase 3 hook: ctx.scheduler.runAfter(0, internal.notifications..., { loanId, event: "returned" })
+    const borrower = await ctx.db.get("users", loan.borrowerId);
+    await ctx.scheduler.runAfter(0, internal.notifications.sendLoanEvent, {
+      eventId: `${loan._id}:loan.returned:${now}`,
+      eventType: "loan.returned",
+      loanId: loan._id,
+      toolName: loan.toolNameSnapshot,
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      status: "returned",
+      actorRole: me.role === "admin" ? "admin" : "owner",
+      notify: "borrower",
+      recipientDisplayName: borrower?.displayName ?? "Neighbor",
+      occurredAt: now,
+    });
   },
 });

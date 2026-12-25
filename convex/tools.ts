@@ -1,4 +1,5 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin, requireCurrentUser } from "./lib/auth";
@@ -223,7 +224,20 @@ export const remove = mutation({
         status: "cancelled",
         decidedAt: now,
       });
-      // Phase 3 hook: schedule an n8n "request cancelled" notification here.
+      const borrower = await ctx.db.get("users", loan.borrowerId);
+      await ctx.scheduler.runAfter(0, internal.notifications.sendLoanEvent, {
+        eventId: `${loan._id}:loan.cancelled:${now}`,
+        eventType: "loan.cancelled",
+        loanId: loan._id,
+        toolName: loan.toolNameSnapshot,
+        startDate: loan.startDate,
+        endDate: loan.endDate,
+        status: "cancelled",
+        actorRole: isAdmin ? "admin" : "owner",
+        notify: "borrower",
+        recipientDisplayName: borrower?.displayName ?? "Neighbor",
+        occurredAt: now,
+      });
     }
 
     await ctx.db.delete("tools", args.toolId);
