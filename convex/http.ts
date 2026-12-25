@@ -2,7 +2,6 @@ import { httpRouter } from "convex/server";
 import { ConvexError } from "convex/values";
 import { z } from "zod";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { env, httpAction } from "./_generated/server";
 import {
   SIGNATURE_HEADER,
@@ -144,7 +143,7 @@ http.route({
       const result = await ctx.runMutation(
         internal.reminders.recordReminderLog,
         {
-          loanId: validated.data.loanId as Id<"loans">,
+          loanId: validated.data.loanId,
           reminderDate: validated.data.reminderDate,
           idempotencyKey: validated.data.idempotencyKey,
           channel: validated.data.channel,

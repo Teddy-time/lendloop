@@ -69,7 +69,9 @@ export const listOverdueLoansForN8n = internalQuery({
 // mutation transaction, so concurrent or retried calls cannot duplicate rows.
 export const recordReminderLog = internalMutation({
   args: {
-    loanId: v.id("loans"),
+    // Plain string so malformed IDs from n8n become a ConvexError (HTTP 400),
+    // not an argument-validation failure (HTTP 500).
+    loanId: v.string(),
     reminderDate: v.string(),
     idempotencyKey: v.string(),
     channel: vReminderChannel,
@@ -83,7 +85,8 @@ export const recordReminderLog = internalMutation({
       throw new ConvexError("Invalid idempotencyKey format");
     }
 
-    const loan = await ctx.db.get("loans", args.loanId);
+    const loanId = ctx.db.normalizeId("loans", args.loanId);
+    const loan = loanId === null ? null : await ctx.db.get("loans", loanId);
     if (loan === null) {
       throw new ConvexError("Loan not found");
     }
@@ -100,7 +103,7 @@ export const recordReminderLog = internalMutation({
 
     const summary = cleanOptionalText(args.summary, "Summary", MAX_SUMMARY);
     const reminderLogId = await ctx.db.insert("reminderLogs", {
-      loanId: args.loanId,
+      loanId: loan._id,
       reminderDate: args.reminderDate,
       idempotencyKey: args.idempotencyKey,
       channel: args.channel,
