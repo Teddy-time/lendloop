@@ -9,14 +9,13 @@ export const ensureCurrentUser = mutation({
   args: {},
   handler: async (ctx) => {
     const identity = await requireIdentity(ctx);
-    const displayName = (
-      identity.name ??
-      identity.nickname ??
-      identity.givenName ??
-      "Neighbor"
-    )
-      .trim()
-      .slice(0, MAX_DISPLAY_NAME);
+    const nameCandidate =
+      identity.name?.trim() ||
+      identity.nickname?.trim() ||
+      identity.givenName?.trim() ||
+      identity.email?.split("@")[0]?.trim() ||
+      "Neighbor";
+    const displayName = nameCandidate.slice(0, MAX_DISPLAY_NAME);
     const email = identity.email ?? undefined;
     const now = Date.now();
 
